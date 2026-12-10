@@ -395,6 +395,7 @@ class WorldlineDirectMethod(BasePaymentProvider):
                     except InvoiceAddress.DoesNotExist:
                         request._checkout_flow_invoice_address = InvoiceAddress()
 
+        if hasattr(request, "_checkout_flow_invoice_address"):
             if request._checkout_flow_invoice_address.country:
                 return str(request._checkout_flow_invoice_address.country)
 
