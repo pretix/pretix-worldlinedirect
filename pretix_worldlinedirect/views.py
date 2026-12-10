@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+from decimal import Decimal
 from django.contrib import messages
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -266,9 +267,8 @@ def webhook(request, *args, **kwargs):
 
                 if event_json[action]["status"] == "CREATED":
                     refund = payment.create_external_refund(
-                        amount=event_json[action][f"{action}Output"]["amountOfMoney"][
-                            "amount"
-                        ],
+                        amount=Decimal(event_json[action][f"{action}Output"]["amountOfMoney"]["amount"]) / Decimal(
+                            "100"),
                         info=json.dumps(event_json[action]),
                     )
                 else:
