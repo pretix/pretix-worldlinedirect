@@ -376,7 +376,9 @@ class WorldlineDirectMethod(BasePaymentProvider):
         # invoice address that might habe been provided during checkout.
         if order:
             try:
-                return str(order.invoice_address.country)
+                country = str(order.invoice_address.country)
+                if country != "":
+                    return country
             except InvoiceAddress.DoesNotExist:
                 pass
         else:
