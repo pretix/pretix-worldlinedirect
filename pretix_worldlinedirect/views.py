@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 from decimal import Decimal
+from typing import Optional
 from django.contrib import messages
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -184,16 +185,16 @@ def handle_payment(payment):
     payment.save(update_fields=["state"])
 
 
-def handle_refund(refund: OrderRefund):
-    pprov = refund.payment_provider
-    pprov._init_api(refund.order.testmode)
-
-    refund_id = refund.info_data["id"]
-
+def _fetch_refund_data(pprov, testmode: bool, refund_id: str):
+    """
+    Ask Worldline for the refund.
+    Raises PaymentException unless Worldline knows it.
+    """
+    pprov._init_api(testmode)
     try:
         refunds = pprov.client.payments().get_refunds(refund_id).to_dictionary()
     except ApiException:
-        logger.exception("WorldlineDirect handle_refund/get_refunds")
+        logger.exception("WorldlineDirect get_refunds")
         raise PaymentException(
             _(
                 "We had trouble communicating with the payment service. Please try again and get in "
@@ -201,10 +202,18 @@ def handle_refund(refund: OrderRefund):
             )
         )
 
-    refund_data = next(
-        (refund for refund in refunds["refunds"] if refund["id"] == refund_id), {}
-    )
+    refund_data = next((r for r in refunds.get("refunds", []) if r["id"] == refund_id), None)
+    if refund_data is None:
+        raise PaymentException(
+            _(
+                "We had trouble communicating with the payment service. Please try again and get in "
+                "touch with us if this problem persists."
+            )
+        )
+    return refund_data
 
+
+def _apply_refund_data(refund: OrderRefund, refund_data: dict) -> OrderRefund:
     refund.info_data = refund_data
     refund.save(update_fields=["info"])
 
@@ -216,6 +225,23 @@ def handle_refund(refund: OrderRefund):
         refund.done()
 
     refund.save(update_fields=["state"])
+    return refund
+
+
+def handle_external_refund(payment: OrderPayment, refund_id: str) -> OrderRefund:
+    pprov = payment.payment_provider
+    refund_data = _fetch_refund_data(pprov, payment.order.testmode, refund_id)
+    refund = payment.create_external_refund(
+        amount=pprov._amount_to_decimal(refund_data["refundOutput"]["amountOfMoney"]["amount"]) / Decimal("100"),
+        info=json.dumps(refund_data),
+    )
+    return _apply_refund_data(refund, refund_data)
+
+
+def handle_refund(refund: OrderRefund) -> OrderRefund:
+    refund_id = refund.info_data["id"]
+    refund_data = _fetch_refund_data(refund.payment_provider, refund.order.testmode, refund_id)
+    return _apply_refund_data(refund, refund_data)
 
 
 @csrf_exempt
@@ -224,6 +250,8 @@ def handle_refund(refund: OrderRefund):
 def webhook(request, *args, **kwargs):
     # Not try/catching this on purpose; if they send us non-JSON, it should fail and now just acknowledge the webhook
     event_json = json.loads(request.body.decode("utf-8"))
+    payment: OrderPayment
+    refund: Optional[OrderRefund] = None
 
     # On the other hand, we do catch the JSONDecodeError of the merchantParameters and payment retrieval, since a
     # merchant might not only use pretix with the same merchant account with different software that might not store
@@ -264,20 +292,11 @@ def webhook(request, *args, **kwargs):
                 #   "CREATED" webhook call
                 # - As a result: We will ignore the first webhook-call that references the last payment/refund
                 #   and that carries a "REFUNDED" message.
-
-                if event_json[action]["status"] == "CREATED":
-                    refund = payment.create_external_refund(
-                        amount=Decimal(event_json[action][f"{action}Output"]["amountOfMoney"]["amount"]) / Decimal(
-                            "100"),
-                        info=json.dumps(event_json[action]),
-                    )
-                else:
-                    for candidate in payment.refunds.all():
-                        if candidate.info_data.get("id") == event_json[action]["id"]:
-                            refund = candidate
-                            break
-
-                if not refund:
+                for candidate in payment.refunds.all():
+                    if candidate.info_data.get("id") == event_json[action]["id"]:
+                        refund = candidate
+                        break
+                if refund is None and event_json[action]["status"] != "CREATED":
                     raise OrderRefund.DoesNotExist()
         elif action == "payment":
             payment = OrderPayment.objects.get(
@@ -291,13 +310,16 @@ def webhook(request, *args, **kwargs):
         pass
     else:
         if action == "refund":
-            refund.order.log_action(
+            payment.order.log_action(
                 "pretix_worldlinedirect.worldlinedirect.event", data=event_json
             )
             # We ignore PaymentExceptions here, since this is the webhook and the PaymentExceptions are used to communicate
             # error messages to the customer
             try:
-                handle_refund(refund)
+                if refund is None:
+                    handle_external_refund(payment, event_json[action]["id"])
+                else:
+                    handle_refund(refund)
             except PaymentException:
                 pass
         elif action == "payment":
