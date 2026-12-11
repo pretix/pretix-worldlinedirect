@@ -376,7 +376,9 @@ class WorldlineDirectMethod(BasePaymentProvider):
         # invoice address that might habe been provided during checkout.
         if order:
             try:
-                return str(order.invoice_address.country)
+                country = str(order.invoice_address.country)
+                if country != "":
+                    return country
             except InvoiceAddress.DoesNotExist:
                 pass
         else:
@@ -393,6 +395,7 @@ class WorldlineDirectMethod(BasePaymentProvider):
                     except InvoiceAddress.DoesNotExist:
                         request._checkout_flow_invoice_address = InvoiceAddress()
 
+        if hasattr(request, "_checkout_flow_invoice_address"):
             if request._checkout_flow_invoice_address.country:
                 return str(request._checkout_flow_invoice_address.country)
 
