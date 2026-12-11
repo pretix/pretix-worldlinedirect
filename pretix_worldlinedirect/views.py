@@ -1,8 +1,9 @@
+from typing import Optional
+
 import hashlib
 import json
 import logging
 from decimal import Decimal
-from typing import Optional
 from django.contrib import messages
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
@@ -202,7 +203,9 @@ def _fetch_refund_data(pprov, testmode: bool, refund_id: str):
             )
         )
 
-    refund_data = next((r for r in refunds.get("refunds", []) if r["id"] == refund_id), None)
+    refund_data = next(
+        (r for r in refunds.get("refunds", []) if r["id"] == refund_id), None
+    )
     if refund_data is None:
         raise PaymentException(
             _(
@@ -232,7 +235,10 @@ def handle_external_refund(payment: OrderPayment, refund_id: str) -> OrderRefund
     pprov = payment.payment_provider
     refund_data = _fetch_refund_data(pprov, payment.order.testmode, refund_id)
     refund = payment.create_external_refund(
-        amount=pprov._amount_to_decimal(refund_data["refundOutput"]["amountOfMoney"]["amount"]) / Decimal("100"),
+        amount=pprov._amount_to_decimal(
+            refund_data["refundOutput"]["amountOfMoney"]["amount"]
+        )
+        / Decimal("100"),
         info=json.dumps(refund_data),
     )
     return _apply_refund_data(refund, refund_data)
@@ -240,7 +246,9 @@ def handle_external_refund(payment: OrderPayment, refund_id: str) -> OrderRefund
 
 def handle_refund(refund: OrderRefund) -> OrderRefund:
     refund_id = refund.info_data["id"]
-    refund_data = _fetch_refund_data(refund.payment_provider, refund.order.testmode, refund_id)
+    refund_data = _fetch_refund_data(
+        refund.payment_provider, refund.order.testmode, refund_id
+    )
     return _apply_refund_data(refund, refund_data)
 
 
