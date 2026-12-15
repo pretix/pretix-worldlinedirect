@@ -239,8 +239,7 @@ def handle_external_refund(payment: OrderPayment, refund_id: str) -> OrderRefund
     refund = payment.create_external_refund(
         amount=pprov._amount_to_decimal(
             refund_data["refundOutput"]["amountOfMoney"]["amount"]
-        )
-        / Decimal("100"),
+        ),
         info=json.dumps(refund_data),
     )
     return _apply_refund_data(refund, refund_data)
