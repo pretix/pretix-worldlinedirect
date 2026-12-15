@@ -186,7 +186,7 @@ def handle_payment(payment):
     payment.save(update_fields=["state"])
 
 
-def _fetch_refund_data(pprov, testmode: bool, refund_id: str):
+def _fetch_refund_data(pprov, testmode: bool, refund_id: str, payment_code: str):
     """
     Ask Worldline for the refund.
     Raises PaymentException unless Worldline knows it.
@@ -207,6 +207,8 @@ def _fetch_refund_data(pprov, testmode: bool, refund_id: str):
         (r for r in refunds.get("refunds", []) if r["id"] == refund_id), None
     )
     if refund_data is None:
+        logger.exception("Did not find refund '{refund_id}' for payment '{payment_code}'.}".format(refund_id=refund_id,
+                                                                                                   payment_code=payment_code))
         raise PaymentException(
             _(
                 "We had trouble communicating with the payment service. Please try again and get in "
@@ -233,7 +235,7 @@ def _apply_refund_data(refund: OrderRefund, refund_data: dict) -> OrderRefund:
 
 def handle_external_refund(payment: OrderPayment, refund_id: str) -> OrderRefund:
     pprov = payment.payment_provider
-    refund_data = _fetch_refund_data(pprov, payment.order.testmode, refund_id)
+    refund_data = _fetch_refund_data(pprov, payment.order.testmode, refund_id, payment.global_id)
     refund = payment.create_external_refund(
         amount=pprov._amount_to_decimal(
             refund_data["refundOutput"]["amountOfMoney"]["amount"]
@@ -247,7 +249,7 @@ def handle_external_refund(payment: OrderPayment, refund_id: str) -> OrderRefund
 def handle_refund(refund: OrderRefund) -> OrderRefund:
     refund_id = refund.info_data["id"]
     refund_data = _fetch_refund_data(
-        refund.payment_provider, refund.order.testmode, refund_id
+        refund.payment_provider, refund.order.testmode, refund_id, refund.payment.global_id
     )
     return _apply_refund_data(refund, refund_data)
 
